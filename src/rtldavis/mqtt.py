@@ -111,7 +111,7 @@ class MQTTPublisher:
             id="rain_total_hourly",
             device_class="precipitation",
             unit_of_measurement="in",
-            state_class="total",
+            state_class="measurement",
             icon="mdi:weather-pouring",
         )
         self.sensor_configs["rain_total_daily"] = MQTTSensorConfig(
@@ -119,7 +119,7 @@ class MQTTPublisher:
             id="rain_total_daily",
             device_class="precipitation",
             unit_of_measurement="in",
-            state_class="total",
+            state_class="measurement",
             icon="mdi:weather-pouring",
         )
         self.sensor_configs["rain_total_weekly"] = MQTTSensorConfig(
@@ -127,7 +127,7 @@ class MQTTPublisher:
             id="rain_total_weekly",
             device_class="precipitation",
             unit_of_measurement="in",
-            state_class="total",
+            state_class="measurement",
             icon="mdi:weather-pouring",
         )
 

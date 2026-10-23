@@ -7,12 +7,17 @@ from collections import deque
 import time
 from ..sensor_classes import AbstractSensor, MQTTSensorConfig
 
+# The 15min/hourly/daily/weekly values are trailing windows (clicks in the last N
+# seconds), so they rise and fall as the window slides. Home Assistant reads any drop
+# in a "total"/"total_increasing" sensor as a reset and adds it to (or subtracts it
+# from) the long-term sum, so these are "measurement". The real accumulating counter
+# is rain_total_raw.
 _RAIN_TOTAL_HOURLY = MQTTSensorConfig(
     name="Rain Total Hourly",
     id="rain_total_hourly",
     device_class="precipitation",
     unit_of_measurement="in",
-    state_class="total",
+    state_class="measurement",
     icon="mdi:weather-pouring",
 )
 _RAIN_TOTAL_DAILY = MQTTSensorConfig(
@@ -20,7 +25,7 @@ _RAIN_TOTAL_DAILY = MQTTSensorConfig(
     id="rain_total_daily",
     device_class="precipitation",
     unit_of_measurement="in",
-    state_class="total",
+    state_class="measurement",
     icon="mdi:weather-pouring",
 )
 _RAIN_TOTAL_WEEKLY = MQTTSensorConfig(
@@ -28,7 +33,7 @@ _RAIN_TOTAL_WEEKLY = MQTTSensorConfig(
     id="rain_total_weekly",
     device_class="precipitation",
     unit_of_measurement="in",
-    state_class="total",
+    state_class="measurement",
     icon="mdi:weather-pouring",
 )
 _RAIN_TOTAL_15MIN = MQTTSensorConfig(
@@ -36,7 +41,7 @@ _RAIN_TOTAL_15MIN = MQTTSensorConfig(
     id="rain_total_15min",
     device_class="precipitation",
     unit_of_measurement="in",
-    state_class="total",
+    state_class="measurement",
     icon="mdi:weather-pouring",
 )
 

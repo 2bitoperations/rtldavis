@@ -74,3 +74,23 @@ class TestRainRateDecoder(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestRainWindowStateClass(unittest.TestCase):
+    """The trailing-window rain sensors go down as the window slides, so they must be
+    "measurement": a "total"/"total_increasing" class makes Home Assistant treat each
+    drop as a meter reset and corrupt the long-term sum."""
+
+    WINDOW_IDS = ("rain_total_15min", "rain_total_hourly", "rain_total_daily", "rain_total_weekly")
+
+    def test_decoder_window_configs_are_measurement(self):
+        configs = {c.id: c for c in RainTotalSensor(logging.getLogger()).all_configs}
+        for sensor_id in self.WINDOW_IDS:
+            self.assertEqual(configs[sensor_id].state_class, "measurement", sensor_id)
+        self.assertEqual(configs["rain_total_raw"].state_class, "total_increasing")
+
+    def test_mqtt_publisher_window_configs_are_measurement(self):
+        from ..mqtt import MQTTPublisher
+        publisher = MQTTPublisher("localhost", 1883, "homeassistant", "rtldavis", "test")
+        for sensor_id in ("rain_total_hourly", "rain_total_daily", "rain_total_weekly"):
+            self.assertEqual(publisher.sensor_configs[sensor_id].state_class, "measurement", sensor_id)
