@@ -6,6 +6,7 @@ import queue
 from .. import protocol
 from ..worker import worker_main
 from ..hopper import Hopper
+from ..sample_pump import SampleStreamer
 from ..integrations import setup_integrations
 
 try:
@@ -18,7 +19,10 @@ except ImportError:
 # DSP worker. Unbounded, a worker that can't keep up in real time would pile
 # samples up in the producer process's memory indefinitely (this is what
 # ran rockinrobin out of memory) instead of just dropping stale data.
-DATA_QUEUE_MAXSIZE = 32
+# Kept small: the drop-oldest buffer in SampleStreamer (sample_pump.py) sits in
+# front of this queue and absorbs bursts, so total backlog is bounded by
+# DEFAULT_BUFFER_BLOCKS + DATA_QUEUE_MAXSIZE blocks.
+DATA_QUEUE_MAXSIZE = 4
 
 async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publisher):
     """Asynchronous runner for RTLSDR backend."""
@@ -26,6 +30,7 @@ async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publ
 
     sdr = None
     worker_process = None
+    streamer = None
     try:
         logger.warning(f"Initializing RTL-SDR device with index {selected_device.index} (Serial: {selected_device.serial})...")
         sdr = RtlSdrAio(device_index=selected_device.index)
@@ -106,18 +111,12 @@ async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publ
         result_reader_task = asyncio.create_task(result_queue_reader(result_queue))
         tasks.append(result_reader_task)
 
-        read_size = p.cfg.block_size
-        dropped = 0
-
-        async for samples in sdr.stream(num_samples_or_bytes=read_size):
-            try:
-                data_queue.put_nowait(samples)
-            except queue.Full:
-                dropped += 1
-                if dropped % 100 == 1:
-                    logger.warning(
-                        f"DSP worker falling behind; dropped {dropped} sample block(s) so far"
-                    )
+        # Samples flow librtlsdr thread -> drop-oldest buffer -> pump thread ->
+        # data_queue, never through the event loop (see sample_pump.py for why
+        # RtlSdrAio.stream() leaks when the loop falls behind).
+        streamer = SampleStreamer(sdr, data_queue, p.cfg.block_size, log=logger)
+        streamer.start()
+        await streamer.wait()
 
     except asyncio.CancelledError:
         logger.info("Stopping...")
@@ -127,6 +126,9 @@ async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publ
     finally:
         for t in tasks:
             t.cancel()
+        if streamer:
+            # Stop feeding the worker before sending it the stop sentinel.
+            streamer.stop()
         if worker_process:
             try:
                 data_queue.put(None, timeout=5)  # Sentinel to stop worker
@@ -136,10 +138,6 @@ async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publ
             if worker_process.is_alive():
                 worker_process.terminate()
         if sdr:
-            try:
-                await sdr.stop()
-            except Exception:
-                pass
             sdr.close()
 
     return 0

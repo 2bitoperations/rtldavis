@@ -7,6 +7,7 @@ from .. import protocol
 from ..worker import worker_main
 from ..cc1101 import CC1101
 from ..hopper import Hopper
+from ..sample_pump import SampleStreamer
 from ..integrations import setup_integrations
 
 try:
@@ -18,7 +19,7 @@ except ImportError:
 # See runners/rtlsdr.py: bounds how far the SDR reader can get ahead of the
 # DSP worker, so a worker that falls behind drops stale samples instead of
 # growing this process's memory without limit.
-DATA_QUEUE_MAXSIZE = 32
+DATA_QUEUE_MAXSIZE = 4
 
 async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publisher):
     """Diagnostic loop running RTLSDR and CC1101 concurrently."""
@@ -27,6 +28,7 @@ async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publ
     radio = CC1101(spi_bus=args.cc1101_spi_bus, spi_device=args.cc1101_spi_device)
     sdr = None
     worker_process = None
+    streamer = None
     tasks = []
 
     try:
@@ -115,18 +117,12 @@ async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publ
         cc1101_task = asyncio.create_task(cc1101_poller())
         tasks.append(cc1101_task)
 
-        read_size = p.cfg.block_size
-        dropped = 0
-
-        async for samples in sdr.stream(num_samples_or_bytes=read_size):
-            try:
-                data_queue.put_nowait(samples)
-            except queue.Full:
-                dropped += 1
-                if dropped % 100 == 1:
-                    logger.warning(
-                        f"DSP worker falling behind; dropped {dropped} sample block(s) so far"
-                    )
+        # Samples flow librtlsdr thread -> drop-oldest buffer -> pump thread ->
+        # data_queue, never through the event loop (see sample_pump.py for why
+        # RtlSdrAio.stream() leaks when the loop falls behind).
+        streamer = SampleStreamer(sdr, data_queue, p.cfg.block_size, log=logger)
+        streamer.start()
+        await streamer.wait()
 
     except asyncio.CancelledError:
         logger.info("Stopping...")
@@ -136,6 +132,9 @@ async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publ
     finally:
         for t in tasks:
             t.cancel()
+        if streamer:
+            # Stop feeding the worker before sending it the stop sentinel.
+            streamer.stop()
         if worker_process:
             try:
                 data_queue.put(None, timeout=5)
@@ -145,10 +144,6 @@ async def run(args, log_level, devices, selected_device, sensor_store, mqtt_publ
             if worker_process.is_alive():
                 worker_process.terminate()
         if sdr:
-            try:
-                await sdr.stop()
-            except Exception:
-                pass
             sdr.close()
         radio.close()
 

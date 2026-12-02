@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rtldavis"
-version = "0.1.1"
+version = "0.1.2"
 description = "Python reimplementation of a Davis Instruments wireless weather station receiver using RTL-SDR."
 readme = "README_PYTHON.md"
 requires-python = ">=3.12,<3.14"
